@@ -1,0 +1,21 @@
+# Web framework
+fastapi==0.115.6
+uvicorn[standard]==0.32.1
+python-multipart==0.0.20
+
+# Transcription (Apple MLX / Metal GPU)
+mlx-whisper==0.4.3
+
+# Voice activity detection
+silero-vad==6.2.1
+
+# Speaker diarization
+pyannote.audio==3.4.0
+torch==2.5.1
+torchaudio==2.5.1
+
+# Vocal separation (optional preprocessing step)
+demucs==4.1.0
+
+# Hugging Face model access (gated pyannote models)
+huggingface_hub==0.26.5

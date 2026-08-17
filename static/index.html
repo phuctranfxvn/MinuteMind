@@ -1,0 +1,606 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>MinuteMind</title>
+<style>
+  :root { color-scheme: light; }
+  * { box-sizing: border-box; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+    max-width: 900px; margin: 40px auto; padding: 0 20px; color: #1d1d1f; background: #fafafa;
+  }
+  h1 { font-size: 22px; margin-bottom: 4px; }
+  .subtitle { color: #666; margin-top: 0; margin-bottom: 24px; }
+  #banner { display: none; background: #fff3cd; border: 1px solid #ffe08a; color: #7a5b00;
+    padding: 10px 14px; border-radius: 8px; margin-bottom: 16px; font-size: 14px; }
+  .mode-tabs { display: flex; gap: 8px; margin-bottom: 16px; }
+  .mode-tab { padding: 8px 16px; font-size: 14px; font-weight: 600; border: 1px solid #ddd;
+    border-radius: 8px; background: #fff; color: #555; cursor: pointer; }
+  .mode-tab.active { background: #3b82f6; border-color: #3b82f6; color: #fff; }
+  #liveStartBtn, #liveStopBtn { margin-top: 4px; padding: 10px 22px; font-size: 15px; font-weight: 600;
+    border: none; border-radius: 8px; color: #fff; cursor: pointer; }
+  #liveStartBtn { background: #3b82f6; }
+  #liveStartBtn:disabled { background: #b8c9e8; cursor: not-allowed; }
+  #liveStopBtn { background: #dc2626; }
+  #liveStatus { margin: 10px 0; font-size: 14px; color: #444; }
+  #liveTranscript { margin-top: 14px; max-height: 300px; overflow-y: auto; scroll-behavior: smooth;
+    border: 1px solid #e5e5e5; border-radius: 8px; background: #fff; padding: 4px 12px; }
+  #dropzone {
+    border: 2px dashed #b0b0b8; border-radius: 12px; padding: 40px 20px; text-align: center;
+    color: #555; cursor: pointer; background: #fff; transition: border-color .15s, background .15s;
+  }
+  #dropzone.drag { border-color: #3b82f6; background: #eef4ff; }
+  #dropzone input { display: none; }
+  #filename { margin-top: 10px; font-weight: 600; }
+  .options { display: flex; flex-direction: column; gap: 10px; margin: 20px 0; background: #fff;
+    border: 1px solid #e5e5e5; border-radius: 12px; padding: 16px 18px; }
+  .opt-row { display: flex; align-items: flex-start; gap: 10px; }
+  .opt-row label { font-weight: 600; cursor: pointer; }
+  .opt-note { color: #888; font-size: 12px; margin: 2px 0 0 26px; }
+  button#startBtn { margin-top: 4px; padding: 10px 22px; font-size: 15px; font-weight: 600;
+    border: none; border-radius: 8px; background: #3b82f6; color: #fff; cursor: pointer; }
+  button#startBtn:disabled { background: #b8c9e8; cursor: not-allowed; }
+  #progressWrap { display: none; margin: 24px 0; }
+  #progressBar { width: 100%; height: 14px; background: #e5e5e5; border-radius: 7px; overflow: hidden; }
+  #progressFill { height: 100%; width: 0%; background: #3b82f6; transition: width .3s; }
+  #stageLabel { margin-top: 8px; font-size: 14px; color: #444; }
+  #warnings { margin-top: 8px; font-size: 13px; color: #7a5b00; }
+  #chunkList { display: none; margin-top: 14px; max-height: 220px; overflow-y: auto;
+    border: 1px solid #e5e5e5; border-radius: 8px; background: #fff; }
+  .chunk-row { display: flex; align-items: center; gap: 8px; padding: 6px 12px; font-size: 13px;
+    border-bottom: 1px solid #f0f0f0; color: #444; }
+  .chunk-row:last-child { border-bottom: none; }
+  .chunk-row.done { color: #1d1d1f; }
+  .chunk-row.processing { color: #1d4ed8; font-weight: 600; background: #eef4ff; }
+  .chunk-row.pending { color: #999; }
+  .chunk-icon { width: 16px; text-align: center; }
+  #resultArea { display: none; margin-top: 30px; }
+  .downloads { display: flex; gap: 10px; margin-bottom: 16px; }
+  .downloads a { padding: 8px 14px; border: 1px solid #ccc; border-radius: 8px; text-decoration: none;
+    color: #1d1d1f; font-size: 13px; background: #fff; }
+  .downloads a:hover { background: #f0f0f0; }
+  .segment { padding: 8px 0; border-bottom: 1px solid #eee; }
+  .seg-ts { color: #888; font-size: 12px; font-variant-numeric: tabular-nums; margin-right: 8px; }
+  .seg-speaker { font-weight: 700; cursor: pointer; margin-right: 4px; }
+  .seg-speaker:hover { text-decoration: underline; }
+  .seg-text { color: #1d1d1f; }
+  #error { display: none; color: #b00020; background: #ffe9ea; border: 1px solid #f4a9ae;
+    padding: 10px 14px; border-radius: 8px; margin-top: 16px; }
+</style>
+</head>
+<body>
+
+<h1>MinuteMind</h1>
+<p class="subtitle">Local transcription with speaker identification, running on this Mac's GPU.</p>
+
+<div id="banner"></div>
+
+<div class="mode-tabs">
+  <button type="button" id="tabUpload" class="mode-tab active">Upload file</button>
+  <button type="button" id="tabLive" class="mode-tab">Live record</button>
+</div>
+
+<div id="uploadPanel">
+  <div id="dropzone">
+    <div>Drag &amp; drop an audio file here, or click to choose one</div>
+    <div id="filename"></div>
+    <input type="file" id="fileInput" accept="audio/*,.m4a,.mp3,.wav">
+  </div>
+
+  <div class="options">
+    <div class="opt-row">
+      <input type="checkbox" id="useVad" checked>
+      <div>
+        <label for="useVad">Use VAD (smart chunking)</label>
+        <div class="opt-note">Splits the audio at silence gaps instead of a fixed 10-minute window.</div>
+      </div>
+    </div>
+    <div class="opt-row">
+      <input type="checkbox" id="separateVocals">
+      <div>
+        <label for="separateVocals">Separate vocals (Demucs)</label>
+        <div class="opt-note">Slow. Only enable when the audio has loud background music.</div>
+      </div>
+    </div>
+    <div class="opt-row">
+      <input type="checkbox" id="identifySpeakers" checked>
+      <div>
+        <label for="identifySpeakers">Identify speakers</label>
+        <div class="opt-note" id="speakersNote">Diarizes with pyannote.audio.</div>
+      </div>
+    </div>
+    <div class="opt-row">
+      <input type="checkbox" id="testFirstMinute">
+      <div>
+        <label for="testFirstMinute">Test with first 1 minute only</label>
+        <div class="opt-note">Runs the full pipeline on just the first minute, so you can check quality and settings before committing to a long file.</div>
+      </div>
+    </div>
+    <button id="startBtn" disabled>Transcribe</button>
+  </div>
+
+  <div id="progressWrap">
+    <div id="progressBar"><div id="progressFill"></div></div>
+    <div id="stageLabel">Starting...</div>
+    <div id="warnings"></div>
+    <div id="chunkList"></div>
+  </div>
+</div>
+
+<div id="livePanel" style="display: none;">
+  <div class="options">
+    <div class="opt-row">
+      <input type="checkbox" id="liveIdentifySpeakers" checked>
+      <div>
+        <label for="liveIdentifySpeakers">Identify speakers</label>
+        <div class="opt-note" id="liveSpeakersNote">Diarizes the full recording once you stop (not live — pyannote needs the whole clip).</div>
+      </div>
+    </div>
+    <div class="opt-row">
+      <input type="checkbox" id="liveSaveRecording" checked>
+      <div>
+        <label for="liveSaveRecording">Save recording</label>
+        <div class="opt-note">Keeps the raw audio (WAV) so you can download it after you stop.</div>
+      </div>
+    </div>
+    <button id="liveStartBtn">Start recording</button>
+    <button id="liveStopBtn" style="display: none;">Stop recording</button>
+  </div>
+  <div id="liveStatus"></div>
+  <div id="liveTranscript"></div>
+</div>
+
+<div id="error"></div>
+
+<div id="resultArea">
+  <div class="downloads">
+    <a id="dlTxt" href="#">Download TXT</a>
+    <a id="dlSrt" href="#">Download SRT</a>
+    <a id="dlJson" href="#">Download JSON</a>
+    <a id="dlRecording" href="#" style="display: none;">Download Recording (WAV)</a>
+  </div>
+  <div id="segments"></div>
+</div>
+
+<script>
+const SPEAKER_COLORS = ["#2563eb", "#dc2626", "#059669", "#d97706", "#7c3aed", "#0891b2", "#be185d", "#4d7c0f"];
+
+let selectedFile = null;
+let currentJobId = null;
+let speakerColorMap = {};
+
+const dropzone = document.getElementById("dropzone");
+const fileInput = document.getElementById("fileInput");
+const filenameEl = document.getElementById("filename");
+const startBtn = document.getElementById("startBtn");
+const banner = document.getElementById("banner");
+const identifySpeakers = document.getElementById("identifySpeakers");
+const speakersNote = document.getElementById("speakersNote");
+const liveIdentifySpeakers = document.getElementById("liveIdentifySpeakers");
+const liveSpeakersNote = document.getElementById("liveSpeakersNote");
+const liveSaveRecording = document.getElementById("liveSaveRecording");
+const liveStartBtn = document.getElementById("liveStartBtn");
+const liveStopBtn = document.getElementById("liveStopBtn");
+
+async function loadConfig() {
+  const res = await fetch("/config");
+  const cfg = await res.json();
+  if (!cfg.ffmpeg_ok) {
+    banner.style.display = "block";
+    banner.textContent = "ffmpeg was not found on this server. Install it with 'brew install ffmpeg' and restart the app.";
+    startBtn.disabled = true;
+    liveStartBtn.disabled = true;
+  }
+  if (!cfg.diarization_available) {
+    identifySpeakers.checked = false;
+    identifySpeakers.disabled = true;
+    speakersNote.textContent = cfg.diarization_reason || "Diarization is unavailable.";
+    liveIdentifySpeakers.checked = false;
+    liveIdentifySpeakers.disabled = true;
+    liveSpeakersNote.textContent = cfg.diarization_reason || "Diarization is unavailable.";
+  }
+}
+loadConfig();
+
+document.getElementById("tabUpload").addEventListener("click", () => switchMode("upload"));
+document.getElementById("tabLive").addEventListener("click", () => switchMode("live"));
+
+function switchMode(mode) {
+  document.getElementById("uploadPanel").style.display = mode === "upload" ? "block" : "none";
+  document.getElementById("livePanel").style.display = mode === "live" ? "block" : "none";
+  document.getElementById("tabUpload").classList.toggle("active", mode === "upload");
+  document.getElementById("tabLive").classList.toggle("active", mode === "live");
+  document.getElementById("error").style.display = "none";
+  if (mode === "live") adjustLiveTranscriptHeight();
+}
+
+function adjustLiveTranscriptHeight() {
+  const container = document.getElementById("liveTranscript");
+  const rect = container.getBoundingClientRect();
+  const available = window.innerHeight - rect.top - 24; // leave a little breathing room at the bottom
+  container.style.maxHeight = Math.max(150, available) + "px";
+}
+window.addEventListener("resize", adjustLiveTranscriptHeight);
+
+dropzone.addEventListener("click", () => fileInput.click());
+dropzone.addEventListener("dragover", (e) => { e.preventDefault(); dropzone.classList.add("drag"); });
+dropzone.addEventListener("dragleave", () => dropzone.classList.remove("drag"));
+dropzone.addEventListener("drop", (e) => {
+  e.preventDefault();
+  dropzone.classList.remove("drag");
+  if (e.dataTransfer.files.length) setFile(e.dataTransfer.files[0]);
+});
+fileInput.addEventListener("change", () => {
+  if (fileInput.files.length) setFile(fileInput.files[0]);
+});
+
+function setFile(file) {
+  selectedFile = file;
+  filenameEl.textContent = file.name;
+  startBtn.disabled = false;
+}
+
+startBtn.addEventListener("click", startJob);
+
+async function startJob() {
+  if (!selectedFile) return;
+  document.getElementById("error").style.display = "none";
+  document.getElementById("resultArea").style.display = "none";
+  document.getElementById("chunkList").innerHTML = "";
+  document.getElementById("chunkList").style.display = "none";
+  startBtn.disabled = true;
+
+  const form = new FormData();
+  form.append("file", selectedFile);
+  form.append("use_vad", document.getElementById("useVad").checked);
+  form.append("separate_vocals", document.getElementById("separateVocals").checked);
+  form.append("identify_speakers", identifySpeakers.checked);
+  form.append("test_first_minute", document.getElementById("testFirstMinute").checked);
+
+  let res;
+  try {
+    res = await fetch("/upload", { method: "POST", body: form });
+  } catch (e) {
+    showError("Upload failed: " + e.message);
+    startBtn.disabled = false;
+    return;
+  }
+  if (!res.ok) {
+    const detail = await res.json().catch(() => ({}));
+    showError(detail.detail || `Upload failed (${res.status})`);
+    startBtn.disabled = false;
+    return;
+  }
+  const data = await res.json();
+  currentJobId = data.job_id;
+  document.getElementById("progressWrap").style.display = "block";
+  watchProgress(currentJobId);
+}
+
+function watchProgress(jobId) {
+  const es = new EventSource(`/progress/${jobId}`);
+  es.onmessage = (evt) => {
+    const payload = JSON.parse(evt.data);
+    document.getElementById("progressFill").style.width = (payload.progress || 0) + "%";
+    document.getElementById("stageLabel").textContent =
+      `${payload.stage || ""} (${Math.round(payload.progress || 0)}%)`;
+    const warnEl = document.getElementById("warnings");
+    warnEl.innerHTML = (payload.warnings || []).map(w => "⚠️ " + escapeHtml(w)).join("<br>");
+    renderChunks(payload.chunks || []);
+
+    if (payload.status === "done") {
+      es.close();
+      startBtn.disabled = false;
+      loadResult(jobId);
+    } else if (payload.status === "error") {
+      es.close();
+      startBtn.disabled = false;
+      showError(payload.error || "Job failed.");
+    }
+  };
+  es.onerror = () => {
+    es.close();
+  };
+}
+
+function renderChunks(chunks) {
+  const container = document.getElementById("chunkList");
+  if (!chunks.length) {
+    container.style.display = "none";
+    return;
+  }
+  container.style.display = "block";
+  container.innerHTML = chunks.map(c => {
+    const icon = c.status === "done" ? "✅" : c.status === "processing" ? "⏳" : "⬜";
+    return `<div class="chunk-row ${c.status}">
+      <span class="chunk-icon">${icon}</span>
+      <span>Đoạn ${c.index + 1}/${chunks.length}: ${fmtTs(c.start)} – ${fmtTs(c.end)}</span>
+    </div>`;
+  }).join("");
+}
+
+async function loadResult(jobId) {
+  const res = await fetch(`/result/${jobId}`);
+  if (!res.ok) {
+    showError("Could not load result.");
+    return;
+  }
+  const data = await res.json();
+  renderResult(jobId, data);
+}
+
+function speakerColor(speaker) {
+  if (!speaker) return "#333";
+  if (!(speaker in speakerColorMap)) {
+    speakerColorMap[speaker] = SPEAKER_COLORS[Object.keys(speakerColorMap).length % SPEAKER_COLORS.length];
+  }
+  return speakerColorMap[speaker];
+}
+
+function renderResult(jobId, data) {
+  document.getElementById("resultArea").style.display = "block";
+  document.getElementById("dlTxt").href = `/download/${jobId}/txt`;
+  document.getElementById("dlSrt").href = `/download/${jobId}/srt`;
+  document.getElementById("dlJson").href = `/download/${jobId}/json`;
+  const dlRecording = document.getElementById("dlRecording");
+  if (data.has_recording) {
+    dlRecording.href = `/live/${jobId}/recording`;
+    dlRecording.style.display = "inline-block";
+  } else {
+    dlRecording.style.display = "none";
+  }
+
+  const container = document.getElementById("segments");
+  container.innerHTML = "";
+  for (const seg of data.segments) {
+    const div = document.createElement("div");
+    div.className = "segment";
+
+    const ts = document.createElement("span");
+    ts.className = "seg-ts";
+    ts.textContent = `[${fmtTs(seg.start)} - ${fmtTs(seg.end)}]`;
+    div.appendChild(ts);
+
+    if (seg.speaker) {
+      const sp = document.createElement("span");
+      sp.className = "seg-speaker";
+      sp.style.color = speakerColor(seg.speaker);
+      sp.textContent = (seg.speaker_display || seg.speaker) + ":";
+      sp.title = "Click to rename this speaker";
+      sp.addEventListener("click", () => renameSpeaker(jobId, seg.speaker));
+      div.appendChild(sp);
+    }
+
+    const text = document.createElement("span");
+    text.className = "seg-text";
+    text.textContent = " " + seg.text;
+    div.appendChild(text);
+
+    container.appendChild(div);
+  }
+}
+
+async function renameSpeaker(jobId, speaker) {
+  const name = prompt(`Rename ${speaker} to:`);
+  if (!name) return;
+  await fetch(`/rename_speaker/${jobId}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ old: speaker, new: name }),
+  });
+  loadResult(jobId);
+}
+
+function fmtTs(seconds) {
+  const h = Math.floor(seconds / 3600);
+  const m = Math.floor((seconds % 3600) / 60);
+  const s = Math.floor(seconds % 60);
+  return [h, m, s].map(v => String(v).padStart(2, "0")).join(":");
+}
+
+function showError(msg) {
+  const el = document.getElementById("error");
+  el.textContent = msg;
+  el.style.display = "block";
+}
+
+function escapeHtml(s) {
+  const div = document.createElement("div");
+  div.textContent = s;
+  return div.innerHTML;
+}
+
+// ---- Live recording ----
+
+const LIVE_CHUNK_SECONDS = 6;
+
+let liveWs = null;
+let liveJobId = null;
+let liveAudioCtx = null;
+let liveMicStream = null;
+let liveSourceNode = null;
+let liveProcessorNode = null;
+let liveBuffer = [];
+let liveBufferSamples = 0;
+
+liveStartBtn.addEventListener("click", startLiveRecording);
+liveStopBtn.addEventListener("click", stopLiveRecording);
+
+async function startLiveRecording() {
+  document.getElementById("error").style.display = "none";
+  document.getElementById("resultArea").style.display = "none";
+  document.getElementById("liveTranscript").innerHTML = "";
+  document.getElementById("liveStatus").textContent = "Requesting microphone...";
+  liveStartBtn.disabled = true;
+  adjustLiveTranscriptHeight();
+
+  let res;
+  try {
+    res = await fetch("/live/start", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        identify_speakers: liveIdentifySpeakers.checked,
+        save_recording: liveSaveRecording.checked,
+      }),
+    });
+  } catch (e) {
+    showError("Could not start live session: " + e.message);
+    liveStartBtn.disabled = false;
+    return;
+  }
+  if (!res.ok) {
+    const detail = await res.json().catch(() => ({}));
+    showError(detail.detail || `Could not start live session (${res.status})`);
+    liveStartBtn.disabled = false;
+    return;
+  }
+  const data = await res.json();
+  liveJobId = data.job_id;
+
+  try {
+    liveMicStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  } catch (e) {
+    showError("Microphone access denied: " + e.message);
+    liveStartBtn.disabled = false;
+    return;
+  }
+
+  liveAudioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  liveSourceNode = liveAudioCtx.createMediaStreamSource(liveMicStream);
+  liveProcessorNode = liveAudioCtx.createScriptProcessor(4096, 1, 1);
+  liveBuffer = [];
+  liveBufferSamples = 0;
+  const targetSamples = Math.floor(liveAudioCtx.sampleRate * LIVE_CHUNK_SECONDS);
+
+  liveProcessorNode.onaudioprocess = (evt) => {
+    const input = evt.inputBuffer.getChannelData(0);
+    liveBuffer.push(new Float32Array(input));
+    liveBufferSamples += input.length;
+    if (liveBufferSamples >= targetSamples) flushLiveBuffer();
+  };
+  liveSourceNode.connect(liveProcessorNode);
+  liveProcessorNode.connect(liveAudioCtx.destination);
+
+  const wsProto = location.protocol === "https:" ? "wss" : "ws";
+  liveWs = new WebSocket(`${wsProto}://${location.host}/live/${liveJobId}`);
+
+  liveWs.onopen = () => {
+    document.getElementById("liveStatus").textContent = "Recording... speak now.";
+    liveStopBtn.style.display = "inline-block";
+    liveStartBtn.style.display = "none";
+  };
+  liveWs.onmessage = (evt) => {
+    const msg = JSON.parse(evt.data);
+    if (msg.type === "partial") {
+      appendLiveSegments(msg.segments || []);
+    } else if (msg.type === "done") {
+      document.getElementById("liveStatus").textContent = "Done.";
+      document.getElementById("liveTranscript").innerHTML = "";
+      loadResult(liveJobId);
+    } else if (msg.type === "error") {
+      showError(msg.error || "Live session failed.");
+    }
+  };
+  liveWs.onerror = () => {
+    showError("Live connection error.");
+  };
+}
+
+function stopLiveRecording() {
+  flushLiveBuffer();
+  if (liveWs && liveWs.readyState === WebSocket.OPEN) {
+    liveWs.send(JSON.stringify({ type: "stop" }));
+  }
+  if (liveProcessorNode) {
+    liveProcessorNode.onaudioprocess = null;
+    liveProcessorNode.disconnect();
+  }
+  if (liveSourceNode) liveSourceNode.disconnect();
+  if (liveMicStream) liveMicStream.getTracks().forEach(t => t.stop());
+  if (liveAudioCtx) liveAudioCtx.close();
+
+  document.getElementById("liveStatus").textContent = "Finalizing...";
+  liveStopBtn.style.display = "none";
+  liveStartBtn.style.display = "inline-block";
+  liveStartBtn.disabled = false;
+}
+
+function flushLiveBuffer() {
+  if (!liveBuffer.length || !liveAudioCtx) return;
+  const merged = mergeFloat32(liveBuffer, liveBufferSamples);
+  liveBuffer = [];
+  liveBufferSamples = 0;
+  const wavBlob = encodeWav(merged, liveAudioCtx.sampleRate);
+  if (liveWs && liveWs.readyState === WebSocket.OPEN) {
+    liveWs.send(wavBlob);
+  }
+}
+
+function mergeFloat32(chunks, totalLength) {
+  const result = new Float32Array(totalLength);
+  let offset = 0;
+  for (const chunk of chunks) {
+    result.set(chunk, offset);
+    offset += chunk.length;
+  }
+  return result;
+}
+
+function encodeWav(samples, sampleRate) {
+  const buffer = new ArrayBuffer(44 + samples.length * 2);
+  const view = new DataView(buffer);
+
+  writeAscii(view, 0, "RIFF");
+  view.setUint32(4, 36 + samples.length * 2, true);
+  writeAscii(view, 8, "WAVE");
+  writeAscii(view, 12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true); // PCM
+  view.setUint16(22, 1, true); // mono
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true); // byte rate
+  view.setUint16(32, 2, true); // block align
+  view.setUint16(34, 16, true); // bits per sample
+  writeAscii(view, 36, "data");
+  view.setUint32(40, samples.length * 2, true);
+
+  let offset = 44;
+  for (let i = 0; i < samples.length; i++, offset += 2) {
+    const s = Math.max(-1, Math.min(1, samples[i]));
+    view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+  }
+  return new Blob([buffer], { type: "audio/wav" });
+}
+
+function writeAscii(view, offset, str) {
+  for (let i = 0; i < str.length; i++) view.setUint8(offset + i, str.charCodeAt(i));
+}
+
+function appendLiveSegments(segments) {
+  const container = document.getElementById("liveTranscript");
+  for (const seg of segments) {
+    const div = document.createElement("div");
+    div.className = "segment";
+
+    const ts = document.createElement("span");
+    ts.className = "seg-ts";
+    ts.textContent = `[${fmtTs(seg.start)} - ${fmtTs(seg.end)}]`;
+    div.appendChild(ts);
+
+    const text = document.createElement("span");
+    text.className = "seg-text";
+    text.textContent = " " + seg.text;
+    div.appendChild(text);
+
+    container.appendChild(div);
+  }
+  // Keep the newest text in view: the container has a capped height, so
+  // once content overflows it, auto-scroll to the bottom on every update
+  // rather than making the user scroll manually.
+  container.scrollTop = container.scrollHeight;
+}
+</script>
+</body>
+</html>
