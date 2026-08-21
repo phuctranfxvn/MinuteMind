@@ -30,7 +30,7 @@ app = FastAPI(title="MinuteMind")
 @dataclass
 class Job:
     id: str
-    status: str = "queued"  # queued | processing | done | error
+    status: str = "queued"  # queued | recording | recorded | processing | done | error
     progress: float = 0.0
     stage: str = "Queued"
     chunks: List[Dict] = field(default_factory=list)
@@ -40,6 +40,9 @@ class Job:
     segments: List[Dict] = field(default_factory=list)
     speaker_names: Dict[str, str] = field(default_factory=dict)
     has_recording: bool = False
+    # Options captured from a live-recording session, kept around so a later
+    # POST /live/{id}/transcribe knows how to process the stashed recording.
+    pending_options: Optional[Dict] = None
 
 
 JOBS: Dict[str, Job] = {}
@@ -92,6 +95,8 @@ async def worker_loop() -> None:
             job.error = str(exc)
         finally:
             shutil.rmtree(d, ignore_errors=True)
+            if job.pending_options is not None and not job.pending_options.get("save_recording", True):
+                (RECORDINGS_DIR / f"{job_id}.wav").unlink(missing_ok=True)
             JOB_QUEUE.task_done()
 
 
@@ -176,6 +181,7 @@ async def live_start(body: Dict[str, bool]) -> JSONResponse:
     LIVE_STATE[job_id] = {
         "identify_speakers": bool(body.get("identify_speakers")),
         "save_recording": bool(body.get("save_recording")),
+        "live_transcribe": bool(body.get("live_transcribe")),
         "chunk_paths": [],
         "next_index": 0,
         "offset": 0.0,
@@ -211,21 +217,21 @@ async def live_ws(websocket: WebSocket, job_id: str) -> None:
 
                 await loop.run_in_executor(None, pipeline.convert_to_wav, raw_path, chunk_path)
                 raw_path.unlink(missing_ok=True)
-
-                duration = await loop.run_in_executor(None, pipeline.wav_duration_seconds, chunk_path)
                 state["chunk_paths"].append(chunk_path)
 
-                speech = await loop.run_in_executor(None, pipeline.has_speech, chunk_path)
-                new_segments: List[Dict] = []
-                if speech:
-                    new_segments = await loop.run_in_executor(
-                        None, pipeline.transcribe_wav_file, chunk_path, state["offset"],
-                    )
-                    job.segments.extend(new_segments)
-                state["offset"] += duration
+                if state["live_transcribe"]:
+                    duration = await loop.run_in_executor(None, pipeline.wav_duration_seconds, chunk_path)
+                    speech = await loop.run_in_executor(None, pipeline.has_speech, chunk_path)
+                    new_segments: List[Dict] = []
+                    if speech:
+                        new_segments = await loop.run_in_executor(
+                            None, pipeline.transcribe_wav_file, chunk_path, state["offset"],
+                        )
+                        job.segments.extend(new_segments)
+                    state["offset"] += duration
 
-                if new_segments:
-                    await websocket.send_text(json.dumps({"type": "partial", "segments": new_segments}))
+                    if new_segments:
+                        await websocket.send_text(json.dumps({"type": "partial", "segments": new_segments}))
                 continue
 
             text = message.get("text")
@@ -256,13 +262,33 @@ async def _finalize_live(job: Job, state: Dict, d: Path, websocket: WebSocket) -
     loop = asyncio.get_event_loop()
 
     chunk_paths: List[Path] = state["chunk_paths"]
-    needs_full_wav = chunk_paths and (state.get("identify_speakers") or state.get("save_recording"))
+    identify_speakers = bool(state.get("identify_speakers"))
+    save_recording = bool(state.get("save_recording"))
+
+    if not state.get("live_transcribe"):
+        # Real-time transcription was skipped: just stash the recording so
+        # the user can trigger transcription later via the Transcribe button.
+        if chunk_paths:
+            full_wav = d / "full.wav"
+            await loop.run_in_executor(None, pipeline.concat_wavs, chunk_paths, full_wav)
+            shutil.move(str(full_wav), str(RECORDINGS_DIR / f"{job.id}.wav"))
+        job.pending_options = {"identify_speakers": identify_speakers, "save_recording": save_recording}
+        job.has_recording = save_recording
+        job.status = "recorded"
+        job.stage = "Recorded — click Transcribe to start"
+        try:
+            await websocket.send_text(json.dumps({"type": "recorded", "job_id": job.id}))
+        except Exception:
+            pass
+        return
+
+    needs_full_wav = chunk_paths and (identify_speakers or save_recording)
     full_wav: Optional[Path] = None
     if needs_full_wav:
         full_wav = d / "full.wav"
         await loop.run_in_executor(None, pipeline.concat_wavs, chunk_paths, full_wav)
 
-    if state.get("identify_speakers") and full_wav is not None:
+    if identify_speakers and full_wav is not None:
         reason = diarize.diarization_unavailable_reason()
         if reason:
             job.warnings.append(f"Speaker identification skipped: {reason}")
@@ -274,7 +300,7 @@ async def _finalize_live(job: Job, state: Dict, d: Path, websocket: WebSocket) -
             except Exception as exc:
                 job.warnings.append(f"Speaker identification failed, continuing without it: {exc}")
 
-    if state.get("save_recording") and full_wav is not None:
+    if save_recording and full_wav is not None:
         recording_path = RECORDINGS_DIR / f"{job.id}.wav"
         shutil.move(str(full_wav), str(recording_path))
         job.has_recording = True
@@ -354,6 +380,41 @@ async def live_recording(job_id: str) -> FileResponse:
     if not path.exists():
         raise HTTPException(status_code=404, detail="Recording file not found on disk.")
     return FileResponse(path, media_type="audio/wav", filename=f"{job_id}.wav")
+
+
+@app.post("/live/{job_id}/transcribe")
+async def live_transcribe(job_id: str) -> JSONResponse:
+    job = _job_or_404(job_id)
+    if job.status != "recorded":
+        raise HTTPException(status_code=409, detail=f"Job is not ready for transcription (status: {job.status})")
+    if not pipeline.check_ffmpeg():
+        raise HTTPException(status_code=503, detail="ffmpeg is not installed on the server. Install it with 'brew install ffmpeg'.")
+
+    recording_path = RECORDINGS_DIR / f"{job_id}.wav"
+    if not recording_path.exists():
+        raise HTTPException(status_code=404, detail="No recording found to transcribe.")
+
+    d = job_dir(job_id)
+    d.mkdir(parents=True, exist_ok=True)
+    shutil.copy(str(recording_path), str(d / "input.wav"))
+
+    options = {
+        "use_vad": True,
+        "separate_vocals": False,
+        "identify_speakers": (job.pending_options or {}).get("identify_speakers", True),
+        "test_first_minute": False,
+    }
+    (d / "options.json").write_text(json.dumps(options))
+
+    job.status = "queued"
+    job.stage = "Queued"
+    job.progress = 0
+    job.segments = []
+    job.chunks = []
+    job.warnings = []
+    job.error = None
+    await JOB_QUEUE.put(job_id)
+    return JSONResponse({"job_id": job.id})
 
 
 @app.post("/rename_speaker/{job_id}")
