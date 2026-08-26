@@ -44,10 +44,63 @@
       font-size: 14px;
     }
 
+    .top-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 16px;
+    }
+
     .mode-tabs {
       display: flex;
       gap: 8px;
+    }
+
+    #settingsBtn {
+      border: 1px solid #ddd;
+      border-radius: 8px;
+      background: #fff;
+      width: 36px;
+      height: 36px;
+      font-size: 16px;
+      cursor: pointer;
+      color: #555;
+    }
+
+    #settingsPanel {
+      display: none;
+      background: #fff;
+      border: 1px solid #e5e5e5;
+      border-radius: 12px;
+      padding: 16px 18px;
       margin-bottom: 16px;
+    }
+
+    #settingsPanel label {
+      font-weight: 600;
+      display: block;
+      margin-bottom: 6px;
+    }
+
+    #settingsPanel .opt-note {
+      color: #888;
+      font-size: 12px;
+      margin: 6px 0 12px;
+    }
+
+    #settingsPanel input[type="password"] {
+      width: 100%;
+      padding: 8px 10px;
+      border: 1px solid #ccc;
+      border-radius: 6px;
+      font-size: 14px;
+      margin-bottom: 10px;
+    }
+
+    #settingsStatus {
+      font-size: 13px;
+      color: #059669;
+      margin-left: 10px;
     }
 
     .mode-tab {
@@ -327,9 +380,26 @@
 
   <div id="banner"></div>
 
-  <div class="mode-tabs">
-    <button type="button" id="tabUpload" class="mode-tab active">Upload file</button>
-    <button type="button" id="tabLive" class="mode-tab">Live record</button>
+  <div class="top-row">
+    <div class="mode-tabs">
+      <button type="button" id="tabUpload" class="mode-tab active">Upload file</button>
+      <button type="button" id="tabLive" class="mode-tab">Live record</button>
+    </div>
+    <button type="button" id="settingsBtn" title="Settings">⚙️</button>
+  </div>
+
+  <div id="settingsPanel">
+    <label for="hfTokenInput">Hugging Face token (for speaker identification)</label>
+    <input type="password" id="hfTokenInput" placeholder="hf_...">
+    <div class="opt-note">
+      Create a read-access token at
+      <a href="https://huggingface.co/settings/tokens" target="_blank" rel="noopener">huggingface.co/settings/tokens</a>,
+      after accepting the terms for
+      <a href="https://huggingface.co/pyannote/speaker-diarization-3.1" target="_blank" rel="noopener">pyannote/speaker-diarization-3.1</a>.
+      Stored locally on this Mac only.
+    </div>
+    <button type="button" id="settingsSaveBtn" class="mode-tab active" style="border-radius: 8px;">Save</button>
+    <span id="settingsStatus"></span>
   </div>
 
   <div id="uploadPanel">
@@ -477,6 +547,38 @@
       }
     }
     loadConfig();
+
+    const settingsBtn = document.getElementById("settingsBtn");
+    const settingsPanel = document.getElementById("settingsPanel");
+    const hfTokenInput = document.getElementById("hfTokenInput");
+    const settingsSaveBtn = document.getElementById("settingsSaveBtn");
+    const settingsStatus = document.getElementById("settingsStatus");
+
+    async function loadSettings() {
+      const res = await fetch("/settings");
+      const data = await res.json();
+      hfTokenInput.placeholder = data.hf_token_set ? "•••••••• (saved — enter a new token to replace it)" : "hf_...";
+    }
+    loadSettings();
+
+    settingsBtn.addEventListener("click", () => {
+      settingsPanel.style.display = settingsPanel.style.display === "block" ? "none" : "block";
+    });
+
+    settingsSaveBtn.addEventListener("click", async () => {
+      settingsStatus.textContent = "";
+      const token = hfTokenInput.value.trim();
+      if (!token) return;
+      await fetch("/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ hf_token: token }),
+      });
+      hfTokenInput.value = "";
+      settingsStatus.textContent = "Saved.";
+      loadSettings();
+      loadConfig();
+    });
 
     document.getElementById("tabUpload").addEventListener("click", () => switchMode("upload"));
     document.getElementById("tabLive").addEventListener("click", () => switchMode("live"));

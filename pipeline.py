@@ -6,6 +6,8 @@ import wave
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
+from paths import is_frozen, resource_dir
+
 MODEL_PATH = "mlx-community/whisper-large-v3-mlx"
 
 MIN_CHUNK_SECONDS = 60
@@ -45,14 +47,28 @@ def fmt_hms(seconds: float) -> str:
     return f"{h}:{m:02d}:{s:02d}"
 
 
+def _ffmpeg_path() -> str:
+    if is_frozen():
+        return str(resource_dir() / "ffmpeg")
+    return "ffmpeg"
+
+
+def _ffprobe_path() -> str:
+    if is_frozen():
+        return str(resource_dir() / "ffprobe")
+    return "ffprobe"
+
+
 def check_ffmpeg() -> bool:
+    if is_frozen():
+        return (resource_dir() / "ffmpeg").exists()
     return shutil.which("ffmpeg") is not None
 
 
 def get_audio_duration(path: Path) -> float:
     result = subprocess.run(
         [
-            "ffprobe", "-v", "error", "-show_entries", "format=duration",
+            _ffprobe_path(), "-v", "error", "-show_entries", "format=duration",
             "-of", "default=noprint_wrappers=1:nokey=1", str(path),
         ],
         capture_output=True, text=True,
@@ -63,7 +79,7 @@ def get_audio_duration(path: Path) -> float:
 
 
 def convert_to_wav(input_path: Path, output_path: Path, max_seconds: Optional[float] = None) -> None:
-    cmd = ["ffmpeg", "-y", "-i", str(input_path)]
+    cmd = [_ffmpeg_path(), "-y", "-i", str(input_path)]
     if max_seconds is not None:
         cmd += ["-t", str(max_seconds)]
     cmd += ["-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", str(output_path)]
@@ -74,7 +90,7 @@ def convert_to_wav(input_path: Path, output_path: Path, max_seconds: Optional[fl
 
 def extract_segment(wav_path: Path, start: float, end: float, out_path: Path) -> None:
     result = subprocess.run(
-        ["ffmpeg", "-y", "-i", str(wav_path), "-ss", f"{start}", "-to", f"{end}",
+        [_ffmpeg_path(), "-y", "-i", str(wav_path), "-ss", f"{start}", "-to", f"{end}",
          "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", str(out_path)],
         capture_output=True, text=True,
     )
@@ -83,21 +99,24 @@ def extract_segment(wav_path: Path, start: float, end: float, out_path: Path) ->
 
 
 def run_demucs(wav_path: Path, out_dir: Path) -> Path:
-    """Run htdemucs --two-stems=vocals. Tries the Metal (MPS) device first, falls
-    back to CPU if MPS raises (some Demucs ops aren't MPS-compatible)."""
+    """Separate vocals with htdemucs, in-process via demucs.api. Tries the Metal
+    (MPS) device first, falls back to CPU if MPS raises (some Demucs ops aren't
+    MPS-compatible)."""
+    from demucs.api import Separator, save_audio
+
+    out_dir.mkdir(parents=True, exist_ok=True)
     last_error: Optional[str] = None
     for device in ("mps", "cpu"):
-        result = subprocess.run(
-            ["python", "-m", "demucs", "-n", "htdemucs", "--two-stems=vocals",
-             "-d", device, "-o", str(out_dir), str(wav_path)],
-            capture_output=True, text=True,
-        )
-        if result.returncode == 0:
-            vocals_path = out_dir / "htdemucs" / wav_path.stem / "vocals.wav"
+        try:
+            separator = Separator(model="htdemucs", device=device)
+            _, stems = separator.separate_audio_file(wav_path)
+            vocals_path = out_dir / "vocals.wav"
+            save_audio(stems["vocals"], vocals_path, samplerate=separator.samplerate)
             resampled = out_dir / "vocals_16k.wav"
             convert_to_wav(vocals_path, resampled)
             return resampled
-        last_error = result.stderr.strip()[-2000:]
+        except Exception as exc:
+            last_error = str(exc)
     raise RuntimeError(f"Demucs failed on both MPS and CPU: {last_error}")
 
 

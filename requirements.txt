@@ -19,3 +19,6 @@ demucs==4.1.0
 
 # Hugging Face model access (gated pyannote models)
 huggingface_hub==0.26.5
+
+# Menu bar icon for the desktop app (lets the server be stopped/reopened)
+rumps==0.4.0

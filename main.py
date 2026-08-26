@@ -14,12 +14,14 @@ from fastapi.staticfiles import StaticFiles
 
 import diarize
 import pipeline
+from paths import data_dir, resource_dir
 
-BASE_DIR = Path(__file__).parent
-JOBS_DIR = BASE_DIR / "jobs"
+BASE_DIR = resource_dir()
+JOBS_DIR = data_dir() / "jobs"
 JOBS_DIR.mkdir(exist_ok=True)
-RECORDINGS_DIR = BASE_DIR / "recordings"
+RECORDINGS_DIR = data_dir() / "recordings"
 RECORDINGS_DIR.mkdir(exist_ok=True)
+SETTINGS_PATH = data_dir() / "settings.json"
 
 MAX_UPLOAD_BYTES = 2 * 1024 * 1024 * 1024  # 2GB
 UPLOAD_CHUNK_SIZE = 1024 * 1024
@@ -121,6 +123,37 @@ async def get_config() -> JSONResponse:
         "diarization_available": reason is None,
         "diarization_reason": reason,
     })
+
+
+def read_settings() -> Dict:
+    if not SETTINGS_PATH.exists():
+        return {}
+    try:
+        return json.loads(SETTINGS_PATH.read_text())
+    except (json.JSONDecodeError, OSError):
+        return {}
+
+
+def write_settings(settings: Dict) -> None:
+    SETTINGS_PATH.write_text(json.dumps(settings))
+
+
+@app.get("/settings")
+async def get_settings() -> JSONResponse:
+    settings = read_settings()
+    return JSONResponse({"hf_token_set": bool(settings.get("hf_token"))})
+
+
+@app.post("/settings")
+async def post_settings(body: Dict[str, str]) -> JSONResponse:
+    token = (body.get("hf_token") or "").strip()
+    settings = read_settings()
+    if token:
+        settings["hf_token"] = token
+    else:
+        settings.pop("hf_token", None)
+    write_settings(settings)
+    return JSONResponse({"hf_token_set": bool(settings.get("hf_token"))})
 
 
 @app.post("/upload")

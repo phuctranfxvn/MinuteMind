@@ -31,6 +31,7 @@ MANIFEST
 #   before PyInstaller builds the exe, so as to inject date/other infos into it.
 *.manifest
 *.spec
+!desktop.spec
 
 # Installer logs
 pip-log.txt
@@ -220,3 +221,7 @@ __marimo__/
 recordings/
 logs/
 jobs/
+settings.json
+dist/
+build/
+vendor/ffmpeg/

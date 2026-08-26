@@ -1,0 +1,4 @@
+# Only needed to build the standalone .app via build_app.sh; not needed to
+# run MinuteMind as a normal `uvicorn main:app` dev server.
+pyinstaller==6.11.1
+pyinstaller-hooks-contrib==2024.10
